@@ -54,6 +54,8 @@ Built so far, in order:
 7. Events in a calendar named `Alarm` also ring.
 8. `.gitignore` hardening, initial commit, README with icon, badges, and section icons.
 9. Release workflow with a permanent signing key in repo secrets. `v0.1.0` was published and its APK verified.
+10. This `AGENTS.md` handoff file. It covers the state, decisions, environment reproduction steps, and the rule
+    that agents keep it current. Created 2026-11-27. Commit it if `git status` still shows it as untracked.
 
 Unknowns a new session should check rather than assume:
 - **Which build is on the phone.** As of 2026-11-06 it was a debug build. The owner may since have uninstalled it
@@ -138,6 +140,66 @@ Single module, no DI, no database, no WorkManager. Singletons are Kotlin `object
 - The current `sdkmanager` prints package paths with `/` in `--list` output (e.g. `platforms/android-37.0`) but
   still accepts `;` in install arguments (`"platforms;android-37.0"`).
 - Use `sudo -A` if root is ever needed (no TTY). Prefer `aria2c` for large downloads.
+
+## Reproducing the development environment
+
+These are the exact actions taken to set up the current development machine (Fedora, bash, no Android Studio). Run
+them in order on a fresh machine. Keep them updated whenever a version or step changes.
+
+1. **JDK 21** (Temurin). System Java stays as is.
+   ```bash
+   mkdir -p ~/.local/share/jdks
+   aria2c -x 16 -s 16 -d /tmp -o jdk21.tar.gz \
+     "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13%2B9/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13_9.tar.gz"
+   tar -xzf /tmp/jdk21.tar.gz -C ~/.local/share/jdks
+   echo "org.gradle.java.installations.paths=$HOME/.local/share/jdks/jdk-21.0.13+9" >> ~/.gradle/gradle.properties
+   ```
+   For the latest 21 build, query
+   `https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jdk&os=linux`.
+2. **Android command-line tools and SDK packages.**
+   ```bash
+   mkdir -p ~/Android/Sdk/cmdline-tools
+   aria2c -x 16 -s 16 -d /tmp -o cmdline.zip \
+     "https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip"
+   unzip -q /tmp/cmdline.zip -d /tmp/ct && mv /tmp/ct/cmdline-tools ~/Android/Sdk/cmdline-tools/latest
+   export JAVA_HOME=~/.local/share/jdks/jdk-21.0.13+9 ANDROID_HOME=~/Android/Sdk
+   yes | ~/Android/Sdk/cmdline-tools/latest/bin/sdkmanager --licenses
+   ~/Android/Sdk/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-37.0"
+   ```
+   For the newest cmdline-tools zip name, list
+   `https://dl.google.com/android/repository/repository2-3.xml`. Build-tools are fetched by AGP on the first build.
+3. **Shell environment.** Create `~/.bashrc.d/android.sh`, which `~/.bashrc` sources:
+   ```bash
+   export ANDROID_HOME="$HOME/Android/Sdk"
+   export ANDROID_JAVA_HOME="$HOME/.local/share/jdks/jdk-21.0.13+9"
+   export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+   ```
+4. **Clone and configure the project.**
+   ```bash
+   git clone https://github.com/jasekiw/calendar-alarm.git ~/projects/calendar-alarm
+   cd ~/projects/calendar-alarm
+   echo "sdk.dir=$HOME/Android/Sdk" > local.properties
+   ./gradlew assembleDebug
+   ```
+   The Gradle wrapper (9.8.2) downloads itself. The daemon runs on JDK 21 through
+   `gradle/gradle-daemon-jvm.properties` plus the installations path from step 1.
+5. **Release signing (only needed for local release builds).** Restore the keystore from the owner's backup to
+   `~/.android/keystores/calendar-alarm-release.jks`. Then create `keystore.properties` in the project root, with
+   permissions `600`, containing `storeFile`, `storePassword`, `keyAlias=calendar-alarm`, and `keyPassword`.
+   **Do not generate a new key.** A new key can't update existing installs or match the GitHub secrets. For
+   reference only, the original key was created with
+   `keytool -genkeypair -storetype PKCS12 -alias calendar-alarm -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Calendar Alarm"`.
+6. **GitHub secrets.** Already set on the repo. Only re-run this if they're lost or the key is rotated:
+   ```bash
+   base64 -w0 ~/.android/keystores/calendar-alarm-release.jks | gh secret set SIGNING_KEYSTORE_BASE64 -R jasekiw/calendar-alarm
+   printf '%s' "<password>" | gh secret set SIGNING_STORE_PASSWORD -R jasekiw/calendar-alarm
+   printf '%s' "<password>" | gh secret set SIGNING_KEY_PASSWORD -R jasekiw/calendar-alarm
+   printf '%s' "calendar-alarm" | gh secret set SIGNING_KEY_ALIAS -R jasekiw/calendar-alarm
+   ```
+7. **Phone.** On the phone, open Developer options and turn on Wireless debugging. Then pair as described in
+   "Device connection". On the phone, the Alarm calendar must have Sync turned on in Google Calendar settings.
+8. **GitHub CLI.** Run `gh auth login` as `jasekiw`. Push with the credential-helper command in "Signing and
+   releases", or run `gh auth setup-git` once.
 
 ## Common commands
 
