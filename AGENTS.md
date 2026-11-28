@@ -41,8 +41,8 @@ decision row.
 
 ## Where we left off (as of 2026-11-28)
 
-**Status: `v0.1.0` released. "Ring at Google Calendar notifications" (item 11 below) is verified on the phone and
-committed to `main`, but is not in a release yet.** The repo is <https://github.com/jasekiw/calendar-alarm>
+**Status: `v0.2.0` released (2026-11-28), including "Ring at Google Calendar notifications" (item 11 below),
+which is verified on the phone. Its APK is verified as release-signed, versionCode 2.** The repo is <https://github.com/jasekiw/calendar-alarm>
 (public, `main` only). There is no work in progress and no open branch. The phone runs a **debug** build, not the
 release APK, so use `installDebug` unless you uninstall first.
 
@@ -52,7 +52,7 @@ Verification notes for item 11 (2026-11-27/28):
 - The owner confirmed a real alarm rang at a notification time.
 - Still unknown: whether calendar *default* notifications produce reminder rows.
 
-Optional next step: release `v0.2.0` with item 11, but ask the owner first.
+There is no planned next step. Ask the owner what they want next; "Open ideas" has candidates.
 
 Built so far, in order:
 
@@ -71,13 +71,14 @@ Built so far, in order:
   that agents keep it current. Created 2026-11-27; the owner committed it in `d46766e` and `07ab669`.
 11. Alarm events also ring at each of their Google Calendar pop-up notification times (for example 10 minutes
   before), as well as at the start. The owner chose to apply this to alarm events only, never to other events.
-    Built 2026-11-27 and verified on the phone 2026-11-28.
+    Built 2026-11-27, verified on the phone 2026-11-28, and released as `v0.2.0`.
 
 Unknowns a new session should check rather than assume:
 
-- **Which build is on the phone.** As of 2026-11-06 it was a debug build. The owner may since have uninstalled it
-and installed the `v0.1.0` release APK. See "Starting a new session" below.
-- **Whether wireless debugging is still paired and connected.** It was not connected on 2026-11-27.
+- **Which build is on the phone.** As of 2026-11-28 it was a debug build. The owner may since have uninstalled it
+and installed a release APK. See "Starting a new session" below.
+- **Whether wireless debugging is still paired and connected.** It was re-paired on 2026-11-27. The pairing expires
+after about a week without use.
 - **Whether the owner found problems during the week of testing.** Ask.
 
 
@@ -417,7 +418,8 @@ unsigned.
   4. runs `assembleRelease` with `versionName = tag minus "v"` and `versionCode = github.run_number`;
   5. verifies the signature with `apksigner`;
   6. uploads `calendar-alarm-<tag>.apk` with `gh release upload --clobber`.
-- Release command: `gh release create vX.Y.Z --generate-notes`. The first release was `v0.1.0`.
+- Release command: `gh release create vX.Y.Z --generate-notes`. Releases so far: `v0.1.0`, then `v0.2.0` (2026-11-28, with hand-written notes).
+`versionCode` is the workflow run number, so it increases by one per release run.
 - **Debug and release builds share the application ID but have different signatures.** Switching between them on a
 device requires an uninstall. We intentionally did **not** add `applicationIdSuffix` to debug builds, because
 two installed copies would both ring for every event.
