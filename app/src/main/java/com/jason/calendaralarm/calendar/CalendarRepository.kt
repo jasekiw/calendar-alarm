@@ -4,12 +4,14 @@ import android.content.ContentUris
 import android.content.Context
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Instances
+import android.provider.CalendarContract.Reminders
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
 
 data class CalendarEvent(
     val instanceId: Long,
@@ -22,8 +24,13 @@ data class CalendarEvent(
     val calendarName: String,
     val calendarColor: Int,
     /** Tagged #alarm, or in the dedicated Alarm calendar. All-day events never ring. */
-    val ringsAtStart: Boolean,
+    val isAlarmEvent: Boolean,
+    /** Pop-up notification offsets in minutes before start, largest first. Only loaded for alarm events. */
+    val alertMinutes: List<Int> = emptyList(),
 )
+
+/** A moment an alarm event rings: its start ([minutesBefore] = 0) or one of its notifications. */
+data class AlarmTrigger(val at: Long, val event: CalendarEvent, val minutesBefore: Int)
 
 data class UpcomingEvents(val visibleCalendars: Int, val events: List<CalendarEvent>)
 
@@ -45,6 +52,11 @@ object CalendarRepository {
         "${Instances.ALL_DAY} = 0 AND (" +
             "($VISIBLE AND (${Instances.TITLE} LIKE '%#alarm%' OR ${Instances.DESCRIPTION} LIKE '%#alarm%'))" +
             " OR LOWER(TRIM(${Instances.CALENDAR_DISPLAY_NAME})) = '$ALARM_CALENDAR_NAME')"
+
+    // Notifications shown on the device. Email and SMS reminders don't ring, and 0 minutes is the start itself.
+    private const val ALERT_REMINDER =
+        "${Reminders.METHOD} IN (${Reminders.METHOD_DEFAULT}, ${Reminders.METHOD_ALERT}, ${Reminders.METHOD_ALARM})" +
+            " AND ${Reminders.MINUTES} > 0"
 
     private val projection = arrayOf(
         Instances._ID,
@@ -75,36 +87,62 @@ object CalendarRepository {
                 size < limit
             }
         }
-        return UpcomingEvents(visibleCalendars, events)
+        return UpcomingEvents(visibleCalendars, withAlertMinutes(context, events))
     }
 
-    /** Every alarm event sharing the earliest start time strictly after [after]. */
-    fun nextAlarmEvents(context: Context, after: Long): List<CalendarEvent> = buildList {
-        forEachInstance(
-            context,
-            rangeStart = after,
-            rangeEnd = after + lookahead.inWholeMilliseconds,
-            selection = "$NOT_CANCELED AND $ALARM_CANDIDATE AND ${Instances.BEGIN} > ?",
-            args = arrayOf(after.toString()),
-        ) { event ->
-            when {
-                !event.ringsAtStart -> true
-                isEmpty() || event.begin == first().begin -> add(event)
-                else -> false
+    /** Every trigger sharing the earliest ring time strictly after [after]. */
+    fun nextTriggers(context: Context, after: Long): List<AlarmTrigger> {
+        val upcoming = triggersFrom(context, after).filter { it.at > after }
+        val first = upcoming.minOfOrNull { it.at } ?: return emptyList()
+        return upcoming.filter { it.at == first }
+    }
+
+    fun triggersAt(context: Context, at: Long): List<AlarmTrigger> =
+        triggersFrom(context, at).filter { it.at == at }
+
+    /**
+     * Start and notification triggers for alarm events starting at or after [from]. A notification can be
+     * days ahead of its event, so this scans the whole lookahead instead of stopping at the first event.
+     */
+    private fun triggersFrom(context: Context, from: Long): List<AlarmTrigger> {
+        val events = buildList {
+            forEachInstance(
+                context,
+                rangeStart = from,
+                rangeEnd = from + lookahead.inWholeMilliseconds,
+                selection = "$NOT_CANCELED AND $ALARM_CANDIDATE AND ${Instances.BEGIN} >= ?",
+                args = arrayOf(from.toString()),
+            ) { event ->
+                if (event.isAlarmEvent) add(event)
+                true
+            }
+        }
+        return withAlertMinutes(context, events).flatMap { event ->
+            listOf(AlarmTrigger(event.begin, event, 0)) + event.alertMinutes.map { minutes ->
+                AlarmTrigger(event.begin - minutes.minutes.inWholeMilliseconds, event, minutes)
             }
         }
     }
 
-    fun alarmEventsStartingAt(context: Context, begin: Long): List<CalendarEvent> = buildList {
-        forEachInstance(
-            context,
-            rangeStart = begin,
-            rangeEnd = begin + 1,
-            selection = "$NOT_CANCELED AND $ALARM_CANDIDATE AND ${Instances.BEGIN} = ?",
-            args = arrayOf(begin.toString()),
-        ) { event ->
-            if (event.ringsAtStart) add(event)
-            true
+    /** Fills [CalendarEvent.alertMinutes] for alarm events. Recurring instances share their event's reminders. */
+    private fun withAlertMinutes(context: Context, events: List<CalendarEvent>): List<CalendarEvent> {
+        val eventIds = events.filter { it.isAlarmEvent }.map { it.eventId }.distinct()
+        if (eventIds.isEmpty()) return events
+        val minutesByEvent = mutableMapOf<Long, MutableSet<Int>>()
+        eventIds.chunked(500).forEach { chunk ->
+            context.contentResolver.query(
+                Reminders.CONTENT_URI,
+                arrayOf(Reminders.EVENT_ID, Reminders.MINUTES),
+                "${Reminders.EVENT_ID} IN (${chunk.joinToString(",")}) AND $ALERT_REMINDER",
+                null,
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) minutesByEvent.getOrPut(c.getLong(0)) { mutableSetOf() }.add(c.getInt(1))
+            }
+        }
+        return events.map { event ->
+            val minutes = minutesByEvent[event.eventId] ?: return@map event
+            event.copy(alertMinutes = minutes.sortedDescending())
         }
     }
 
@@ -142,7 +180,7 @@ object CalendarRepository {
                         location = c.getString(6)?.takeIf { it.isNotBlank() },
                         calendarName = calendarName,
                         calendarColor = c.getInt(8),
-                        ringsAtStart = c.getInt(5) == 0 && (
+                        isAlarmEvent = c.getInt(5) == 0 && (
                             calendarName.trim().equals(ALARM_CALENDAR_NAME, ignoreCase = true) ||
                                 alarmTag.containsMatchIn(title.orEmpty()) ||
                                 alarmTag.containsMatchIn(description)
@@ -176,4 +214,20 @@ fun CalendarEvent.whenLabel(zone: ZoneId = ZoneId.systemDefault()): String {
     } else {
         "${dayFormat.format(start)} ${timeFormat.format(start)} – ${dayFormat.format(finish)} ${timeFormat.format(finish)}"
     }
+}
+
+/** Absolute times only, so the text stays correct when a snoozed alarm re-rings later. */
+fun AlarmTrigger.label(): String =
+    if (minutesBefore == 0) event.whenLabel() else "${leadLabel(minutesBefore)} before · ${event.whenLabel()}"
+
+/** "10 min", "1 hr 30 min", "2 days". */
+fun leadLabel(minutes: Int): String {
+    val days = minutes / (24 * 60)
+    val hours = minutes % (24 * 60) / 60
+    val mins = minutes % 60
+    return listOfNotNull(
+        days.takeIf { it > 0 }?.let { if (it == 1) "1 day" else "$it days" },
+        hours.takeIf { it > 0 }?.let { "$it hr" },
+        mins.takeIf { it > 0 }?.let { "$it min" },
+    ).joinToString(" ")
 }

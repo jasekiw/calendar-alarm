@@ -33,6 +33,8 @@ full-screen alarms, so you can't miss them because a notification slipped by.
 - ⏰ **Rings at event start** for any timed event that is either:
   - in a calendar named **Alarm** (any capitalization), or
   - tagged **`#alarm`** in its title or description, in any calendar.
+- 🔔 **Rings at your Google Calendar notifications too.** If an alarm event has notifications like "10 minutes
+  before", each one rings as a full alarm, followed by another alarm at the start.
 - 🔊 **A real alarm experience.** It uses your system alarm sound and alarm volume, vibrates, and shows a
   full-screen alarm over the lock screen. It loops until you act on it, then stops on its own after 10 minutes.
 - 😴 **Snooze for 5 minutes.** A silent "Snoozed" notification shows a live countdown and a **Dismiss alarm**
@@ -51,8 +53,11 @@ full-screen alarms, so you can't miss them because a notification slipped by.
 3. Mark events that should ring, either way works:
    - Create a calendar named `Alarm` in Google Calendar and put events in it.
    - Add `#alarm` anywhere in an event's title or description.
-4. That's it. The **Next alarm** card on the home screen shows what will ring next. Events that will ring are
-   marked **Rings at start** in the upcoming events list.
+4. Optionally, give the event notifications in Google Calendar, such as "10 minutes before". Each one becomes an
+   alarm.
+5. That's it. The **Next alarm** card on the home screen shows what will ring next, and whether that's a
+   notification or the start. Events that will ring are marked in the upcoming events list, for example **Rings at
+   start** or **Rings 10 min before and at start**.
 
 When an alarm rings, choose **Snooze 5 min** or **Dismiss**, from the notification or the full-screen screen.
 
@@ -62,9 +67,10 @@ When an alarm rings, choose **Snooze 5 min** or **Dismiss**, from the notificati
 |---|---|
 | Alarm calendar | The name must be exactly `Alarm`. Capitalization and surrounding spaces are ignored. Its events ring even if the calendar is hidden in your calendar app's view. |
 | `#alarm` tag | Matched as a whole tag in any capitalization. `#Alarm` matches. `#alarms` and `#alarmclock` don't. Only applies to calendars that are visible. |
+| Notifications | Only on alarm events. Each Google Calendar notification ("10 minutes before", "1 day before", and so on) rings at its time, as well as the start. Email and SMS reminders are ignored. Other events' notifications are left to Google Calendar. |
 | All-day events | Never ring, since they would go off at midnight. |
 | Canceled events | Never ring. |
-| Same start time | Events that start at the same moment ring together, each with its own notification. |
+| Same time | Alarms due at the same moment ring together. Each event has one notification: its next alarm (for example, the start after a "10 min before") replaces the previous one and cancels any pending snooze of it. |
 
 ## 🛡️ Setup checklist
 
@@ -201,38 +207,41 @@ To build a signed release locally, create a gitignored `keystore.properties` in 
 ## ⚙️ How it works
 
 Calendar Alarm never runs a background service and keeps no copy of your events. It reads the on-device calendar
-fresh each time and keeps **one** system alarm pointed at the next event that should ring.
+fresh each time and keeps **one** system alarm pointed at the next *trigger*. A trigger is an alarm event's start
+or one of its notification times.
 
 ```text
               calendar change / boot / app update / app opened
                                   |
                                   v
                         +-------------------+
-                        |   scheduleNext()  |  query calendar for the earliest
-                        +-------------------+  alarm event after now
+                        |   scheduleNext()  |  find the earliest trigger after now
+                        +-------------------+  (event starts + their notifications)
                                   |
                                   v
-                    AlarmManager.setAlarmClock(start time)
+                    AlarmManager.setAlarmClock(trigger time)
                                   |
-                           (event starts)
+                          (trigger time arrives)
                                   v
                         +-------------------+
-                        |   AlarmReceiver   |  re-query: still exists? ring it
+                        |   AlarmReceiver   |  re-query: still due? ring it
                         +-------------------+
                           |               |
-                 ring notification     scheduleNext(after = this start)
-                 + full-screen UI      (chains to the following event)
+                 ring notification     scheduleNext(after = this trigger)
+                 + full-screen UI      (chains to the following trigger)
 ```
 
 - **Exact, Doze-proof alarms.** `AlarmManager.setAlarmClock` is the strongest alarm type Android offers. It
   fires on time in battery-saving idle mode, is exempt from App Standby, and shows the alarm icon in the status bar.
-- **Chaining.** Each alarm schedules the next one as it rings. It uses the original start time, not the current
+- **Chaining.** Each alarm schedules the next one as it rings. It uses the original trigger time, not the current
   time, so a late-firing alarm catches up instead of skipping events.
+- **Notifications.** Notification times come from Android's calendar reminders table. Because a notification can
+  be days before its event, the app checks every alarm event in the next year to find the earliest trigger.
 - **Calendar change detection.** A `JobScheduler` content-trigger job watches `content://com.android.calendar`.
   This includes changes synced down from Google. The job reschedules within roughly 5 to 60 seconds, then re-arms
   itself.
-- **Re-checked before ringing.** When an alarm fires, the app checks the calendar again, so events that were
-  deleted, moved, or untagged since scheduling don't ring.
+- **Re-checked before ringing.** When an alarm fires, the app checks the calendar again, so events or
+  notifications that were deleted, moved, or untagged since scheduling don't ring.
 - **Reboots and updates.** A broadcast receiver rebuilds the alarm and the job after `BOOT_COMPLETED`,
   `MY_PACKAGE_REPLACED`, and when exact-alarm permission is granted.
 - **Ringing.** The alarm notification uses a high-importance channel with the alarm audio usage, `FLAG_INSISTENT`

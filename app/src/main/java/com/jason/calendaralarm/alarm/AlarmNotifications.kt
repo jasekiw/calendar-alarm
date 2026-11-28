@@ -134,7 +134,7 @@ object AlarmNotifications {
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: Settings.System.DEFAULT_ALARM_ALERT_URI
         val channel = NotificationChannel(CHANNEL_ID, "Event alarms", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Rings when an event in your Alarm calendar, or tagged #alarm, starts."
+            description = "Rings at the notifications and start of events in your Alarm calendar or tagged #alarm."
             setSound(
                 sound,
                 AudioAttributes.Builder()

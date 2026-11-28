@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.jason.calendaralarm.MainActivity
-import com.jason.calendaralarm.calendar.CalendarEvent
+import com.jason.calendaralarm.calendar.AlarmTrigger
 import com.jason.calendaralarm.calendar.CalendarRepository
 import com.jason.calendaralarm.permissions.PermissionStep
 import kotlin.time.Duration
@@ -19,19 +19,19 @@ object AlarmScheduler {
     val SNOOZE = 5.minutes
 
     /**
-     * Points the single system alarm at the earliest alarm event starting after [after], or
-     * cancels it when there is none. Returns the events that alarm will ring for.
-     * Must run off the main thread.
+     * Points the single system alarm at the earliest trigger (an alarm event's start or one of its
+     * notifications) after [after], or cancels it when there is none. Returns the triggers that alarm
+     * will ring for. Must run off the main thread.
      */
-    fun scheduleNext(context: Context, after: Long = System.currentTimeMillis()): List<CalendarEvent> {
+    fun scheduleNext(context: Context, after: Long = System.currentTimeMillis()): List<AlarmTrigger> {
         val alarmManager = context.getSystemService(AlarmManager::class.java)
         val canSchedule = PermissionStep.Calendar.isGranted(context) && PermissionStep.ExactAlarms.isGranted(context)
-        val next = if (canSchedule) CalendarRepository.nextAlarmEvents(context, after) else emptyList()
-        val begin = next.firstOrNull()?.begin
+        val next = if (canSchedule) CalendarRepository.nextTriggers(context, after) else emptyList()
+        val triggerAt = next.firstOrNull()?.at
 
         val fire = Intent(context, AlarmReceiver::class.java)
             .setAction(AlarmReceiver.ACTION_FIRE)
-            .putExtra(AlarmReceiver.EXTRA_BEGIN, begin ?: -1L)
+            .putExtra(AlarmReceiver.EXTRA_TRIGGER_AT, triggerAt ?: -1L)
         val operation = PendingIntent.getBroadcast(
             context,
             REQUEST_NEXT,
@@ -39,10 +39,10 @@ object AlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        if (begin == null) {
+        if (triggerAt == null) {
             alarmManager.cancel(operation)
         } else {
-            alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(begin, showAppIntent(context)), operation)
+            alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, showAppIntent(context)), operation)
         }
         return next
     }

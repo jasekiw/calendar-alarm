@@ -46,9 +46,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.jason.calendaralarm.alarm.AlarmScheduler
 import com.jason.calendaralarm.alarm.CalendarChangeJob
+import com.jason.calendaralarm.calendar.AlarmTrigger
 import com.jason.calendaralarm.calendar.CalendarEvent
 import com.jason.calendaralarm.calendar.CalendarRepository
 import com.jason.calendaralarm.calendar.UpcomingEvents
+import com.jason.calendaralarm.calendar.label
+import com.jason.calendaralarm.calendar.leadLabel
 import com.jason.calendaralarm.calendar.whenLabel
 import com.jason.calendaralarm.permissions.PermissionStep
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +60,7 @@ import kotlinx.coroutines.withContext
 
 private sealed interface EventsState {
     data object Loading : EventsState
-    data class Loaded(val result: UpcomingEvents, val nextAlarm: List<CalendarEvent>) : EventsState
+    data class Loaded(val result: UpcomingEvents, val nextAlarm: List<AlarmTrigger>) : EventsState
     data class Failed(val message: String) : EventsState
 }
 
@@ -288,7 +291,7 @@ private fun PermissionStepCard(
 }
 
 @Composable
-private fun NextAlarmCard(nextAlarm: List<CalendarEvent>, onTest: () -> Unit) {
+private fun NextAlarmCard(nextAlarm: List<AlarmTrigger>, onTest: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Card(colors = CardDefaults.cardColors(containerColor = colors.secondaryContainer)) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -297,17 +300,17 @@ private fun NextAlarmCard(nextAlarm: List<CalendarEvent>, onTest: () -> Unit) {
             if (first == null) {
                 Text(
                     "None scheduled. Add an event to your Alarm calendar, or put #alarm in an event's " +
-                        "title or description, to ring when it starts.",
+                        "title or description. It rings at each of its notifications and when it starts.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSecondaryContainer,
                 )
             } else {
                 Text(
-                    nextAlarm.joinToString(", ") { it.title },
+                    nextAlarm.joinToString(", ") { it.event.title },
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.onSecondaryContainer,
                 )
-                Text(first.whenLabel(), style = MaterialTheme.typography.bodyMedium, color = colors.onSecondaryContainer)
+                Text(first.label(), style = MaterialTheme.typography.bodyMedium, color = colors.onSecondaryContainer)
             }
             OutlinedButton(onClick = onTest, modifier = Modifier.padding(top = 8.dp)) {
                 Text("Test alarm in 10 seconds")
@@ -334,9 +337,13 @@ private fun EventRow(event: CalendarEvent) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(event.whenLabel(), style = MaterialTheme.typography.bodyMedium)
-                if (event.ringsAtStart) {
+                if (event.isAlarmEvent) {
                     Text(
-                        "Rings at start",
+                        if (event.alertMinutes.isEmpty()) {
+                            "Rings at start"
+                        } else {
+                            "Rings ${event.alertMinutes.joinToString(", ") { leadLabel(it) }} before and at start"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )

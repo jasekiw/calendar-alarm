@@ -5,26 +5,24 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.jason.calendaralarm.calendar.CalendarRepository
-import com.jason.calendaralarm.calendar.whenLabel
+import com.jason.calendaralarm.calendar.label
 import kotlin.concurrent.thread
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             ACTION_FIRE -> doAsync {
-                val begin = intent.getLongExtra(EXTRA_BEGIN, -1L)
-                if (begin > 0) {
-                    // Re-query so events that were edited or deleted since scheduling don't ring.
-                    CalendarRepository.alarmEventsStartingAt(context, begin).forEach { event ->
-                        AlarmNotifications.show(
-                            context,
-                            id = event.instanceId.hashCode(),
-                            title = event.title,
-                            text = event.whenLabel(),
-                        )
+                val triggerAt = intent.getLongExtra(EXTRA_TRIGGER_AT, -1L)
+                if (triggerAt > 0) {
+                    // Re-query so events or notifications edited or deleted since scheduling don't ring.
+                    CalendarRepository.triggersAt(context, triggerAt).forEach { trigger ->
+                        // One notification per event: a later trigger replaces an earlier one and its snooze.
+                        val id = trigger.event.instanceId.hashCode()
+                        AlarmScheduler.cancelSnooze(context, id)
+                        AlarmNotifications.show(context, id = id, title = trigger.event.title, text = trigger.label())
                     }
                 }
-                AlarmScheduler.scheduleNext(context, after = maxOf(begin, 0L))
+                AlarmScheduler.scheduleNext(context, after = maxOf(triggerAt, 0L))
             }
 
             ACTION_TEST -> AlarmNotifications.show(
@@ -81,7 +79,7 @@ class AlarmReceiver : BroadcastReceiver() {
         const val ACTION_SNOOZE = "com.jason.calendaralarm.action.SNOOZE"
         const val ACTION_SNOOZE_FIRE = "com.jason.calendaralarm.action.SNOOZE_FIRE"
         const val ACTION_CANCEL_SNOOZE = "com.jason.calendaralarm.action.CANCEL_SNOOZE"
-        const val EXTRA_BEGIN = "begin"
+        const val EXTRA_TRIGGER_AT = "trigger_at"
         const val EXTRA_NOTIFICATION_ID = "notification_id"
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"
